@@ -1,0 +1,166 @@
+﻿<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <title>Hệ thống Quản lý thiết bị</title>
+    <link rel="stylesheet" href="styles.css">
+    <script src="https://unpkg.com/html5-qrcode"></script>
+</head>
+<body>
+
+<div id="login-screen" class="login-container">
+    <div class="login-card">
+        <h1>Quản Lý Thiết Bị</h1>
+        <p>Đăng nhập hệ thống nhân viên</p>
+        <div class="auth-card">
+            <input class="auth-input" type="email" placeholder="Email nhân viên" id="login-email">
+            <input class="auth-input" type="password" placeholder="Mật khẩu" id="login-password">
+            <button class="auth-button" onclick="showPage('page-dashboard')">Tiếp tục</button>
+            <p class="auth-footer">Quên mật khẩu <a href="#">Nhấn vào đây</a></p>
+        </div>
+    </div>
+</div>
+
+<div id="app-screen" class="app-shell" style="display:none;">
+    <aside class="sidebar">
+        <div class="brand">Dashboard</div>
+        <div class="menu">
+            <button class="menu-item active" data-page="page-dashboard" onclick="showPage('page-dashboard')">Thiết bị</button>
+            <button class="menu-item" onclick="alert('Chức năng Lịch sử đang cập nhật')">Lịch sử</button>
+            <button class="menu-item" onclick="alert('Chức năng Thông báo đang cập nhật')">Thông báo</button>
+        </div>
+        <button class="logout-button" onclick="showPage('page-login')">Đăng xuất</button>
+    </aside>
+
+    <main class="main-panel">
+        <section id="page-dashboard" class="page-content">
+            <div class="hero">
+                <h1>Thiết bị sẵn có</h1>
+                <button class="auth-button" onclick="showPage('page-scanner')">Quét mã QR</button>
+            </div>
+            <div id="device-list" class="device-grid">
+                <div class="empty-state">Đang tải danh sách...</div>
+            </div>
+        </section>
+
+        <section id="page-scanner" class="page-content" style="display:none;">
+            <div class="scanner-card">
+                <div class="scanner-header">
+                    <div>
+                        <h3>Quét mã thiết bị</h3>
+                    </div>
+                    <button onclick="showPage('page-dashboard')">Quay lại</button>
+                </div>
+                <div class="scanner-box">
+                    <div id="qr-reader" style="width:100%; height:100%; min-height:320px;"></div>
+                </div>
+                <p id="scan-status" class="scanner-info">Cho phép camera và đưa mã QR vào khung để quét thiết bị.</p>
+            </div>
+        </section>
+    </main>
+</div>
+
+<script>
+    const API_URL = 'http://localhost:3000';
+    let html5QrcodeScanner;
+
+    function showPage(pageId) {
+        const isLogin = pageId === 'page-login';
+        document.getElementById('login-screen').style.display = isLogin ? 'grid' : 'none';
+        document.getElementById('app-screen').style.display = isLogin ? 'none' : 'grid';
+
+        if (!isLogin) {
+            document.getElementById('page-dashboard').style.display = pageId === 'page-dashboard' ? 'block' : 'none';
+            document.getElementById('page-scanner').style.display = pageId === 'page-scanner' ? 'block' : 'none';
+
+            if (pageId === 'page-dashboard') {
+                loadDevices();
+                stopScanner();
+            }
+            if (pageId === 'page-scanner') {
+                setScanStatus('Đang chờ quét mã QR...');
+                startScanner();
+            }
+
+            document.querySelectorAll('.menu-item').forEach(btn => {
+                btn.classList.toggle('active', btn.dataset.page === pageId);
+            });
+        } else {
+            stopScanner();
+        }
+    }
+
+    async function loadDevices() {
+        const listDiv = document.getElementById('device-list');
+        listDiv.innerHTML = '<div class="empty-state">Đang tải danh sách...</div>';
+        try {
+            const res = await fetch(`${API_URL}/devices`);
+            const devices = await res.json();
+            if (!Array.isArray(devices) || devices.length === 0) {
+                listDiv.innerHTML = '<div class="empty-state">Chưa có thiết bị nào. Hãy tạo thiết bị mẫu hoặc thêm thiết bị vào DB.</div>';
+                return;
+            }
+
+            listDiv.innerHTML = devices.map(d => `
+                <div class="device-card">
+                    <div class="device-thumb">Hình ảnh</div>
+                    <div class="device-body">
+                        <span class="device-status ${d.status === 'Rảnh'  'available' : 'busy'}">${d.status === 'Rảnh' ? 'Sẵn có' : 'Đã mượn'}</span>
+                        <h2 class="device-title">${d.name}</h2>
+                        <p class="device-subtitle">Mã: ${d.code}</p>
+                        <button class="device-action ${d.status === 'Rảnh'  'primary' : 'warning'}" ${d.status === 'Rảnh' ? `onclick="borrowDevice('${d._id}')"` : `onclick="returnDevice('${d._id}')"`}>
+                            ${d.status === 'Rảnh' ? 'Mượn ngay' : 'Trả'}
+                        </button>
+                    </div>
+                </div>
+            `).join('');
+        } catch (err) {
+            listDiv.innerHTML = '<div class="empty-state">Lỗi kết nối đến server. Vui lòng thử lại.</div>';
+            console.error(err);
+        }
+    }
+
+    function setScanStatus(text){
+        const statusEl=document.getElementById('scan-status');
+        if(statusEl) statusEl.textContent=text;
+    }
+
+    async function postAction(path,id){
+        const res=await fetch(API_URL+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
+        const data=await res.json();
+        if(!res.ok) throw new Error(data.error||'Lỗi');
+        alert(data.message);
+        loadDevices();
+    }
+    function borrowDevice(id){postAction('/borrow',id)}
+    function returnDevice(id){postAction('/return',id)}
+
+    function stopScanner(){
+        if(html5QrcodeScanner) html5QrcodeScanner.clear().catch(()=>{});
+    }
+    function startScanner(){
+        stopScanner();
+        html5QrcodeScanner=new Html5QrcodeScanner('qr-reader',{fps:10,qrbox:250});
+        html5QrcodeScanner.render(async decodedText=>{
+            setScanStatus(`Đã quét: ${decodedText}`);
+            const devices=await (await fetch(`${API_URL}/devices`)).json();
+            const device=devices.find(d=>d.code===decodedText);
+            if(!device){
+                setScanStatus('Mã QR không hợp lệ. Hãy thử lại.');
+                return alert('Mã QR không hợp lệ trong hệ thống.');
+            }
+            if(device.status==='Rảnh'){
+                await borrowDevice(device._id);
+                showPage('page-dashboard');
+            } else {
+                setScanStatus(`Thiết bị ${device.name} đang được mượn.`);
+                alert(`Thiết bị ${device.name} hiện đang có người mượn!`);
+            }
+        }, errorMessage=>{
+            setScanStatus('Không đọc được mã QR. Hãy thử lại.');
+        });
+    }
+</script>
+</body>
+</html>
+
